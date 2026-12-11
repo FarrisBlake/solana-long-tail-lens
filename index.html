@@ -1,0 +1,81 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Solana Long-Tail Lens — CoinGecko × Solana risk snapshot</title>
+<meta name="description" content="Paste any Solana token mint and get one risk snapshot: CoinGecko market data plus live Solana RPC authority checks. Read-only, no wallet needed.">
+<style>
+body{font-family:system-ui,-apple-system,sans-serif;background:#0b1020;color:#e8ecf8;margin:0;padding:24px}main{max-width:960px;margin:auto}
+.card{background:#151c33;border:1px solid #2a3557;border-radius:16px;padding:20px;margin:16px 0}
+input,button{padding:12px;border-radius:10px;border:1px solid #3a4670;background:#0e1530;color:#fff;font-size:15px}
+button{background:#14f195;color:#06281a;font-weight:700;cursor:pointer;border:none}
+button.preset{background:#1d2748;color:#cfe0ff;font-weight:600;padding:8px 14px;margin:4px 4px 0 0}
+input{width:min(560px,90%)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.big{font-size:26px;font-weight:800;word-break:break-word}.muted{color:#9aa7c7}code{word-break:break-all}
+.verdict{font-size:20px;font-weight:800}.ok{color:#14f195}.warn{color:#ffb020}.bad{color:#ff5c7a}
+footer{color:#9aa7c7;font-size:13px;margin:24px 0}</style></head><body><main>
+<h1>🔭 Solana Long-Tail Lens</h1>
+<p class="muted">Long-tail Solana tokens live or die on two things: is there a real market, and can the deployer still mint or freeze? Paste any mint address — we combine <b>CoinGecko</b> market data with live <b>Solana RPC</b> reads into one risk snapshot. Read-only: no wallet connection, no signatures, nothing at risk.</p>
+<div class="card">
+<input id="mint" value="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" aria-label="Solana mint address">
+<button id="go">Analyze</button> <span id="status" class="muted"></span>
+<div>
+<button class="preset" data-mint="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v">USDC</button>
+<button class="preset" data-mint="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263">BONK</button>
+<button class="preset" data-mint="JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN">JUP</button>
+</div></div>
+<div class="card" id="verdictCard" style="display:none"><div class="muted">Risk verdict</div><div class="verdict" id="verdict"></div><div class="muted" id="verdictWhy"></div></div>
+<div class="grid" id="out"></div>
+<div class="card"><h3>How it works</h3>
+<p>Market side: CoinGecko <code>/coins/solana/contract/{mint}</code> — price, 24h change, market cap, 24h volume. With an Analyst API key (<code>?key=YOUR_KEY</code>) it calls the Pro endpoint; without one it uses the public endpoint and degrades gracefully if rate-limited.</p>
+<p>On-chain side: Solana JSON-RPC <code>getTokenSupply</code> + <code>getAccountInfo</code> (jsonParsed) — supply, decimals, and whether mint/freeze authority is still set. A live mint authority means supply can be inflated; a live freeze authority means holders can be frozen. Those are the classic long-tail rug signals, and they are checked straight from chain state, not from a listing page.</p>
+<p class="muted">Built for the Long Tail: CoinGecko API Hackathon on Solana (Analytics, Data &amp; Media track). Single static file, no build step, no dependencies, no tracking.</p></div>
+<footer>Data: CoinGecko API + Solana mainnet RPC. This is a data snapshot, not financial advice.</footer>
+<script>
+const $=id=>document.getElementById(id), key=new URLSearchParams(location.search).get('key');
+const card=(t,v,s='')=>`<div class="card"><div class="muted">${t}</div><div class="big">${v}</div><div class="muted">${s}</div></div>`;
+const fmt$=n=>n==null?'—':'$'+Number(n).toLocaleString(undefined,{maximumFractionDigits:n<1?6:2});
+async function rpc(method,params){const r=await fetch('https://api.mainnet-beta.solana.com',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});const j=await r.json();if(j.error)throw Error(j.error.message);return j.result}
+async function cgFetch(mint){
+  const url=key?`https://pro-api.coingecko.com/api/v3/coins/solana/contract/${mint}`
+               :`https://api.coingecko.com/api/v3/coins/solana/contract/${mint}`;
+  const r=await fetch(url,key?{headers:{'x-cg-pro-api-key':key}}:{});
+  if(!r.ok)throw Error('CoinGecko HTTP '+r.status);
+  return r.json();
+}
+async function analyze(){
+  const mint=$('mint').value.trim();
+  $('status').textContent='Loading…';$('out').innerHTML='';$('verdictCard').style.display='none';
+  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)){$('status').textContent='That does not look like a Solana mint address.';return}
+  const [cg,supply,info]=await Promise.allSettled([
+    cgFetch(mint), rpc('getTokenSupply',[mint]), rpc('getAccountInfo',[mint,{encoding:'jsonParsed'}])]);
+  let h='',flags=[];
+  if(cg.status==='fulfilled'&&cg.value.market_data){const m=cg.value.market_data;
+    h+=card(cg.value.name+' ('+(cg.value.symbol||'').toUpperCase()+')',fmt$(m.current_price&&m.current_price.usd),
+      '24h '+((m.price_change_percentage_24h??0)>=0?'+':'')+(m.price_change_percentage_24h??0).toFixed(2)+'% · CoinGecko');
+    h+=card('Market cap',fmt$(m.market_cap&&m.market_cap.usd),'24h volume '+fmt$(m.total_volume&&m.total_volume.usd));
+    if((m.total_volume&&m.total_volume.usd||0)<10000)flags.push('thin 24h volume on CoinGecko');
+  }else{
+    h+=card('CoinGecko','Not listed / rate-limited','Long-tail tokens often are not indexed yet — on-chain checks below still apply.');
+    flags.push('no CoinGecko market data (unlisted or rate-limited)');
+  }
+  if(supply.status==='fulfilled'&&supply.value)
+    h+=card('On-chain supply',Number(supply.value.uiAmountString).toLocaleString(),'decimals '+supply.value.decimals+' · Solana RPC');
+  else flags.push('supply read failed');
+  let mintAuth=null,freezeAuth=null;
+  if(info.status==='fulfilled'&&info.value&&info.value.value){
+    const p=info.value.value.data.parsed.info;mintAuth=p.mintAuthority;freezeAuth=p.freezeAuthority;
+    h+=card('Mint authority',mintAuth?'⚠️ SET':'✅ Renounced',mintAuth||'supply cannot be inflated');
+    h+=card('Freeze authority',freezeAuth?'⚠️ SET':'✅ None',freezeAuth||'holders cannot be frozen');
+    if(mintAuth)flags.push('mint authority still set — supply can be inflated');
+    if(freezeAuth)flags.push('freeze authority still set — holders can be frozen');
+  }else{h+=card('On-chain account','Not found / read failed','Check the mint address and try again.');flags.push('mint account not readable')}
+  $('out').innerHTML=h;
+  const v=$('verdict'),why=$('verdictWhy');$('verdictCard').style.display='block';
+  if(mintAuth||freezeAuth){v.textContent='🔴 Authority risk present';v.className='verdict bad'}
+  else if(flags.length){v.textContent='🟡 Authorities clean, market data thin';v.className='verdict warn'}
+  else{v.textContent='🟢 Authorities renounced, market data present';v.className='verdict ok'}
+  why.textContent=flags.length?('Flags: '+flags.join('; ')+'.'):'No authority flags; CoinGecko market data present. Still do your own research.';
+  $('status').textContent='Done '+new Date().toLocaleTimeString();
+}
+$('go').onclick=analyze;
+document.querySelectorAll('.preset').forEach(b=>b.onclick=()=>{$('mint').value=b.dataset.mint;analyze()});
+analyze();
+</script></main></body></html>
