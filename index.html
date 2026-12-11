@@ -31,8 +31,9 @@ footer{color:#9aa7c7;font-size:13px;margin:24px 0}</style></head><body><main>
 <script>
 const $=id=>document.getElementById(id), key=new URLSearchParams(location.search).get('key');
 const card=(t,v,s='')=>`<div class="card"><div class="muted">${t}</div><div class="big">${v}</div><div class="muted">${s}</div></div>`;
-const fmt$=n=>n==null?'—':'$'+Number(n).toLocaleString(undefined,{maximumFractionDigits:n<1?6:2});
-async function rpc(method,params){const r=await fetch('https://api.mainnet-beta.solana.com',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});const j=await r.json();if(j.error)throw Error(j.error.message);return j.result}
+const fmt$=n=>n==null?'—':'$'+Number(n).toLocaleString(undefined,{maximumFractionDigits:n<0.01?8:(n<1?6:2)});
+const RPCS=['https://api.mainnet-beta.solana.com','https://rpc.ankr.com/solana','https://solana-rpc.publicnode.com'];
+async function rpc(method,params){let last;for(const u of RPCS){try{const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});const j=await r.json();if(j.error)throw Error(j.error.message);return j.result}catch(e){last=e}}throw last}
 async function cgFetch(mint){
   const url=key?`https://pro-api.coingecko.com/api/v3/coins/solana/contract/${mint}`
                :`https://api.coingecko.com/api/v3/coins/solana/contract/${mint}`;
@@ -56,14 +57,14 @@ async function analyze(){
     h+=card('CoinGecko','Not listed / rate-limited','Long-tail tokens often are not indexed yet — on-chain checks below still apply.');
     flags.push('no CoinGecko market data (unlisted or rate-limited)');
   }
-  if(supply.status==='fulfilled'&&supply.value)
-    h+=card('On-chain supply',Number(supply.value.uiAmountString).toLocaleString(),'decimals '+supply.value.decimals+' · Solana RPC');
+  if(supply.status==='fulfilled'&&supply.value&&supply.value.value)
+    h+=card('On-chain supply',Number(supply.value.value.uiAmountString).toLocaleString(),'decimals '+supply.value.value.decimals+' · Solana RPC');
   else flags.push('supply read failed');
   let mintAuth=null,freezeAuth=null;
   if(info.status==='fulfilled'&&info.value&&info.value.value){
     const p=info.value.value.data.parsed.info;mintAuth=p.mintAuthority;freezeAuth=p.freezeAuthority;
-    h+=card('Mint authority',mintAuth?'⚠️ SET':'✅ Renounced',mintAuth||'supply cannot be inflated');
-    h+=card('Freeze authority',freezeAuth?'⚠️ SET':'✅ None',freezeAuth||'holders cannot be frozen');
+    h+=card('Mint authority',mintAuth?'⚠️ SET':'✅ Renounced',mintAuth?mintAuth.slice(0,8)+'…'+mintAuth.slice(-6):'supply cannot be inflated');
+    h+=card('Freeze authority',freezeAuth?'⚠️ SET':'✅ None',freezeAuth?freezeAuth.slice(0,8)+'…'+freezeAuth.slice(-6):'holders cannot be frozen');
     if(mintAuth)flags.push('mint authority still set — supply can be inflated');
     if(freezeAuth)flags.push('freeze authority still set — holders can be frozen');
   }else{h+=card('On-chain account','Not found / read failed','Check the mint address and try again.');flags.push('mint account not readable')}
